@@ -453,9 +453,18 @@ class CatPrinterDevice:
         feed_dots: int | None = None,
         copies: int = 1,
         on_progress: Callable[[int, int], None] | None = None,
+        before_connect: Callable[[], None] | None = None,
     ) -> dict:
-        """Render and print one image."""
+        """Render and print one image.
+
+        ``before_connect`` runs once this job holds the printer's lock, before
+        anything is sent or connected: a check that may have changed while the
+        job waited (a status poll can hold the lock) refuses it by raising, and
+        what it raises is passed through unchanged with nothing reported.
+        """
         async with self.lock:
+            if before_connect is not None:
+                before_connect()
             self._is_printing = True
             self._print_start = time.time()
             self._print_end = None

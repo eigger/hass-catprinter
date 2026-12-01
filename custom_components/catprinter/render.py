@@ -8,6 +8,12 @@ from homeassistant.components.recorder.history import get_significant_states
 from homeassistant.exceptions import HomeAssistantError
 from imagespec import RenderContext, RenderError, render
 
+DEFAULT_FONT = "ppb.ttf"
+PALETTE = ["black", "white"]
+DEFAULT_HEIGHT = 240
+"""Canvas height (px, along the paper) when the caller gives none."""
+DEFAULT_WIDTH = 384
+
 
 def _make_context(hass, *, default_font, palette):
     def font_resolver(name):
@@ -44,7 +50,7 @@ def _make_context(hass, *, default_font, palette):
     )
 
 
-def render_image(entity_id, service, hass, width: int = 384):
+def render_image(entity_id, service, hass, width: int = DEFAULT_WIDTH):
     """Render the service payload into a PIL image.
 
     ``width`` is the print head width of the resolved device profile and is
@@ -55,7 +61,7 @@ def render_image(entity_id, service, hass, width: int = 384):
         return render(
             payload=service.data.get("payload", ""),
             width=width,
-            height=service.data.get("height", 240),
+            height=service.data.get("height", DEFAULT_HEIGHT),
             rotate=service.data.get("rotate", 0),
             # The output width is fixed like an e-ink panel: with 90/270 the
             # payload is authored on a height x width canvas (along the paper)
@@ -63,9 +69,7 @@ def render_image(entity_id, service, hass, width: int = 384):
             rotate_mode="canvas",
             background=service.data.get("background", "white"),
             dither=False,
-            context=_make_context(
-                hass, default_font="ppb.ttf", palette=["black", "white"]
-            ),
+            context=_make_context(hass, default_font=DEFAULT_FONT, palette=PALETTE),
         )
     except RenderError as err:
         raise HomeAssistantError(str(err)) from err

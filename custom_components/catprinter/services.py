@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import io
+from collections.abc import Callable
 
 import voluptuous as vol
 from homeassistant.components import bluetooth
@@ -24,9 +25,9 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.service import async_register_admin_service
 from PIL import Image as PILImage
 
-from .catprinter_ble import CatPrinterDevice
+from .catprinter_ble import DEFAULT_DENSITY, CatPrinterDevice, PrintMode
 from .const import DOMAIN, EXPECTED_ERRORS
-from .data import CatPrinterConfigEntry, get_print_lock
+from .data import CatPrinterConfigEntry, CatPrinterRuntimeData, get_print_lock
 from .render import render_image
 
 SERVICE_PRINT = "print"
@@ -92,9 +93,75 @@ def _render_png(
 ) -> tuple[PILImage.Image, bytes]:
     """Render the payload and encode it as PNG (blocking, run in the executor)."""
     image = render_image(entry_id, service, hass, width)
+    return image, encode_png(image)
+
+
+def encode_png(image: PILImage.Image) -> bytes:
+    """Encode an image as PNG (blocking, run in the executor)."""
     buffer = io.BytesIO()
     image.save(buffer, format="PNG")
-    return image, buffer.getvalue()
+    return buffer.getvalue()
+
+
+def publish_png(runtime: CatPrinterRuntimeData, png: bytes) -> str:
+    """Show the PNG on the printer's image entity; return it as a data URL."""
+    runtime.image_coordinator.async_set_updated_data(
+        (Image(content_type="image/png", content=png), runtime.coordinator.data)
+    )
+    return f"data:image/png;base64,{base64.b64encode(png).decode('ascii')}"
+
+
+async def send_print(
+    hass: HomeAssistant,
+    entry: CatPrinterConfigEntry,
+    image: PILImage.Image,
+    *,
+    mode: PrintMode = "image",
+    density: int = DEFAULT_DENSITY,
+    energy: int | None = None,
+    speed: int | None = None,
+    feed_dots: int | None = None,
+    copies: int = 1,
+    on_progress: Callable[[int, int], None] | None = None,
+    before_send: Callable[[], None] | None = None,
+) -> dict:
+    """Print the image over BLE. Raises HomeAssistantError on failure.
+
+    Shared by ``catprinter.print`` and the LLM API; ``None`` for energy, speed
+    and feed means the model's own defaults.
+
+    ``before_send`` runs once this job holds the domain print lock and again
+    right before the printer is contacted (under the printer's own lock), so a
+    check that may have changed while the job waited in line can refuse it by
+    raising. What it raises is passed through unchanged.
+    """
+    runtime = entry.runtime_data
+    device = runtime.device
+    ble_device = _ble_device_for(hass, device)
+    extra: dict = {} if on_progress is None else {"on_progress": on_progress}
+    if before_send is not None:
+        extra["before_connect"] = before_send
+    async with get_print_lock(hass):
+        if before_send is not None:
+            before_send()
+        try:
+            return await device.print_image(
+                ble_device,
+                image,
+                mode=mode,
+                density=density,
+                energy=energy,
+                speed=speed,
+                feed_dots=feed_dots,
+                copies=copies,
+                **extra,
+            )
+        except EXPECTED_ERRORS as err:
+            raise HomeAssistantError(f"Failed to print: {err}") from err
+        finally:
+            # The job (or its failure diagnosis) refreshed the status; show it
+            # whether or not the print went through.
+            runtime.coordinator.async_set_updated_data(device.ble_data)
 
 
 async def _print_on_entry(
@@ -103,7 +170,6 @@ async def _print_on_entry(
     """Render and print one image on one configured printer."""
     _require_loaded(entry)
     runtime = entry.runtime_data
-    coordinator = runtime.coordinator
     device = runtime.device
 
     try:
@@ -113,35 +179,23 @@ async def _print_on_entry(
     except Exception as err:
         raise ServiceValidationError(f"Failed to create image: {err}") from err
 
-    runtime.image_coordinator.async_set_updated_data(
-        (Image(content_type="image/png", content=png), coordinator.data)
-    )
-    image_data = f"data:image/png;base64,{base64.b64encode(png).decode('ascii')}"
+    image_data = publish_png(runtime, png)
 
     if service.data.get("preview"):
         return {"image": image_data}
 
-    ble_device = _ble_device_for(hass, device)
     data = service.data
-    async with get_print_lock(hass):
-        try:
-            result = await device.print_image(
-                ble_device,
-                image,
-                mode=data.get("mode", "image"),
-                density=int(data.get("density", 4)),
-                energy=int(data["energy"]) if "energy" in data else None,
-                speed=int(data["speed"]) if "speed" in data else None,
-                feed_dots=int(data["feed"]) if "feed" in data else None,
-                copies=int(data.get("copies", 1)),
-            )
-        except EXPECTED_ERRORS as err:
-            raise HomeAssistantError(f"Failed to print: {err}") from err
-        finally:
-            # The job (or its failure diagnosis) refreshed the status; show it
-            # whether or not the print went through.
-            coordinator.async_set_updated_data(device.ble_data)
-
+    result = await send_print(
+        hass,
+        entry,
+        image,
+        mode=data.get("mode", "image"),
+        density=int(data.get("density", DEFAULT_DENSITY)),
+        energy=int(data["energy"]) if "energy" in data else None,
+        speed=int(data["speed"]) if "speed" in data else None,
+        feed_dots=int(data["feed"]) if "feed" in data else None,
+        copies=int(data.get("copies", 1)),
+    )
     result["image"] = image_data
     return result
 
