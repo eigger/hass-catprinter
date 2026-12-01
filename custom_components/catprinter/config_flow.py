@@ -35,11 +35,13 @@ from .catprinter_ble import (
     registered_profiles,
 )
 from .const import (
+    CONF_ALLOW_AI_PRINTING,
     CONF_INTERVAL_MS,
     CONF_KEEP_CONNECTION,
     CONF_MODEL,
     CONF_PACKET_SIZE_CAP,
     CONF_POLL_MINUTES,
+    DEFAULT_ALLOW_AI_PRINTING,
     DEFAULT_INTERVAL_MS,
     DEFAULT_KEEP_CONNECTION,
     DEFAULT_PACKET_SIZE_CAP,
@@ -101,6 +103,12 @@ TUNING_SCHEMA = {
 }
 
 OPTIONS_SCHEMA = {**SETUP_SCHEMA, **TUNING_SCHEMA}
+
+#: Only the options flow offers it: the opt-in is a decision about an existing
+#: printer, so no setup flow can turn it on.
+AI_OPTIONS_SCHEMA = {
+    vol.Required(CONF_ALLOW_AI_PRINTING, default=DEFAULT_ALLOW_AI_PRINTING): bool,
+}
 
 
 @dataclasses.dataclass
@@ -260,10 +268,17 @@ class OptionsFlowHandler(OptionsFlow):
     ) -> ConfigFlowResult:
         if user_input is not None:
             return self.async_create_entry(title="", data=user_input)
-        suggested_values = {**self.config_entry.data, **self.config_entry.options}
+        # The AI opt-in is suggested from the options only, as it is only read
+        # from there: a value that found its way into entry.data must not pre-tick it.
+        data = {
+            key: value
+            for key, value in self.config_entry.data.items()
+            if key != CONF_ALLOW_AI_PRINTING
+        }
+        suggested_values = {**data, **self.config_entry.options}
         return self.async_show_form(
             step_id="init",
             data_schema=self.add_suggested_values_to_schema(
-                vol.Schema(OPTIONS_SCHEMA), suggested_values
+                vol.Schema(OPTIONS_SCHEMA | AI_OPTIONS_SCHEMA), suggested_values
             ),
         )

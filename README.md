@@ -64,6 +64,21 @@ data:
   height: 80
 ```
 
+## AI agents / MCP
+
+The integration registers a **Cat Printer** LLM API, so an AI agent can see your printers, design a label and preview it. Enable it in either place:
+
+- **Assist:** Settings > Voice assistants > your assistant > *Control Home Assistant* > add **Cat Printer**.
+- **MCP Server:** add the [Model Context Protocol Server](https://www.home-assistant.io/integrations/mcp_server/) integration and select **Cat Printer** as an exposed API (the API-specific endpoint is `/api/mcp/catprinter`).
+
+Tools: `list_printers` (printers, dpi, printhead width, battery, status, last error), `get_payload_guide` (the element reference for 1-bit black and white labels) and `print_label`. There is no feed, energy or speed tool; `print_label` only exposes `height`, `rotate`, `density`, `mode`, `copies` and `background`.
+
+- **Administrators only.** Every tool checks that the caller is an active administrator.
+- **Preview first.** `print_label` renders only and returns the picture by default (`preview=true`). Nothing is printed until the agent repeats the call with `preview=false`.
+- **Printing is opt-in per printer.** Printing uses paper and cannot be undone, so *Allow AI printing* (Settings > Devices & services > Cat Printer > Configure) is **off** by default. While it is off an agent can still list printers and preview.
+- **Limits.** At most 3 copies per call, one print per printer every 30 s (one preview every 5 s). The paper is a continuous roll, so the label length is capped at 150 mm (1181 px at 200 dpi, 1771 px at 300 dpi); the width is always the printhead's. Longer labels are refused before the printer is contacted.
+- **Untrusted payloads.** What an agent writes is rendered in a resource-limited child process with a reduced element set (everything except `plot`), no local files and only public `https` images.
+
 ## Important limitations
 
 - Model names are case-sensitive (`X6h` and `X6H` are different). A discovered advertisement alone cannot establish whether GATT printing works.

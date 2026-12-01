@@ -28,6 +28,11 @@ CONF_KEEP_CONNECTION = "keep_connection"
 CONF_INTERVAL_MS = "interval_ms"
 CONF_PACKET_SIZE_CAP = "packet_size_cap"
 
+#: Options-only opt-in: lets AI agents (the LLM API) print real labels on this
+#: printer. It is never part of ``entry.data``, so the setup flow cannot enable it.
+CONF_ALLOW_AI_PRINTING = "allow_ai_printing"
+DEFAULT_ALLOW_AI_PRINTING = False
+
 #: The printer stays on and reachable for at least an hour while idle, so a
 #: 15-minute status poll costs little battery and keeps the sensors fresh.
 DEFAULT_POLL_MINUTES = 15

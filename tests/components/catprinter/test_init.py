@@ -203,3 +203,26 @@ async def test_cancelled_print_releases_link_and_updates_entities(
     assert hass.states.get(entity_id("printing", "binary_sensor")).state == "off"
     assert hass.states.get(entity_id("connection", "binary_sensor")).state == "off"
     assert hass.states.get(entity_id("error_count")).state == "0"
+
+
+async def test_printing_works_when_the_llm_helper_cannot_be_imported(
+    hass, entry, transport, advertisement
+):
+    """Older releases need the conversation integration's hassil for the llm helper:
+    without it the AI tools are skipped and everything else still loads."""
+    import importlib
+    from unittest.mock import patch
+
+    real_import = importlib.import_module
+
+    def import_module(name, *args, **kwargs):
+        if name == "custom_components.catprinter.llm_api":
+            raise ImportError("No module named 'hassil'")
+        return real_import(name, *args, **kwargs)
+
+    with patch("importlib.import_module", import_module):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+    assert entry.state is ConfigEntryState.LOADED
+    assert hass.services.has_service("catprinter", "print")
+    assert hass.services.has_service("catprinter", "feed")
